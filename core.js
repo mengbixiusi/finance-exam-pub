@@ -5,7 +5,12 @@
  const number=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
  const safeKey=k=>/^[a-zA-Z0-9:_-]{1,100}$/.test(k)&&!['__proto__','constructor','prototype'].includes(k);
  const normalize=s=>[...new Set(String(s||'').toUpperCase().replace(/[^A-E]/g,''))].sort().join('');
- function blank(){return {q:{},stars:{},days:{},exams:[]};}
+ function blank(){return {q:{},stars:{},days:{},exams:[],notes:{}};}
+ function setNote(p,id,text,at=Date.now()){
+  if(!safeKey(id)||typeof text!=='string'||text.length>10000||!number(at))throw Error('笔记格式不正确（最多10000字）');
+  if(p.notes?.[id]&&at<=p.notes[id].at)throw Error('笔记更新时间必须较新');
+  if(!p.notes)p.notes={};p.notes[id]={text,at};
+ }
  function grade(q,pick){
   const p=normalize(pick),answer=normalize(q.answer),max=q.points;
   let score=0;
@@ -30,6 +35,12 @@
   if(!obj(p)||!obj(p.q)||!obj(p.stars)||!obj(p.days)||!Array.isArray(p.exams))throw Error('进度文件结构不完整');
   if(Object.keys(p.q).length>50000||Object.keys(p.stars).length>50000||p.exams.length>500)throw Error('进度文件过大');
   const out=blank();
+  const notes=p.notes===undefined?{}:p.notes;
+  if(!obj(notes)||Object.keys(notes).length>50000)throw Error('笔记记录格式不正确');
+  for(const [key,r] of Object.entries(notes)){
+   if(!safeKey(key)||!obj(r)||typeof r.text!=='string'||r.text.length>10000||!number(r.at))throw Error('笔记记录格式不正确');
+   out.notes[key]={text:r.text,at:r.at};
+  }
   for(const [key,r] of Object.entries(p.q)){
    if(!safeKey(key)||!obj(r)||!['attempts','correct','wrong','streak','lastAt','lastScore','dueAt'].every(k=>number(r[k]))||r.correct+r.wrong!==r.attempts||r.streak>r.correct||!Number.isInteger(r.attempts)||r.lastScore>2||typeof r.lastPick!=='string'||r.lastPick!==normalize(r.lastPick))throw Error('答题记录格式不正确');
    out.q[key]={attempts:r.attempts,correct:r.correct,wrong:r.wrong,streak:r.streak,lastAt:r.lastAt,lastScore:r.lastScore,lastPick:r.lastPick,dueAt:r.dueAt};
@@ -62,6 +73,7 @@
  }
  function merge(local,incoming){
   const a=validateProgress(local),b=validateProgress(incoming);
+  for(const [key,r] of Object.entries(b.notes))if(!a.notes[key]||r.at>a.notes[key].at)a.notes[key]=r;
   for(const [key,r] of Object.entries(b.q))if(!a.q[key]||r.lastAt>a.q[key].lastAt)a.q[key]=r;
   for(const [key,r] of Object.entries(b.stars))if(!a.stars[key]||r.at>a.stars[key].at)a.stars[key]=r;
   for(const [key,r] of Object.entries(b.days)){
@@ -84,5 +96,5 @@
   let result=p;try{const stored=storage.getItem(key);if(stored)result=merge(p,parseImport(stored));}catch(e){/* A corrupt previous value must not prevent restoring valid progress. */}
   storage.setItem(key,exportProgress(result));return result;
  }
- return {blank,grade,record,isWrong,stats,normalize,dayKey,exportProgress,parseImport,merge,validateProgress,submitExam,persistProgress};
+ return {blank,setNote,grade,record,isWrong,stats,normalize,dayKey,exportProgress,parseImport,merge,validateProgress,submitExam,persistProgress};
 });
