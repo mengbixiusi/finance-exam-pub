@@ -1,0 +1,203 @@
+(function(){
+ 'use strict';
+ const B=window.FINANCE_BANK,C=window.FinanceCore,$=s=>document.querySelector(s),main=$('#main');
+ if(!B||!C){main.innerHTML='<div class="loading-error">题库未能加载，请确认 data/bank.js、core.js 与网页一起上传，然后刷新。</div>';return;}
+ const Q=B.questions,byId=new Map(Q.map(q=>[q.id,q])),LS='finance26:progress:v1',SS='finance26:session:v1';
+ const types={single:'单选题',multi:'多选题',calc:'计算题',comp:'综合分析题'};
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ let P=C.blank(),session=null,view='home',filter='all',search='',activeReport=null,toastTimer,confirmAction=null,storageOK=true;
+ const chapterName=n=>B.chapters.find(c=>c.id===n)?.name||'综合练习';
+ // Published chapter estimates in the supplied 2026 lecture notes, PDF pages 7–10.
+ const chapterWeights=[6,6,6,8,5,4,2,3,9,12,15,6,15,4,15,10,5,4,2];
+ const chapterOrdinals='一 二 三 四 五 六 七 八 九 十 十一 十二 十三 十四 十五 十六 十七 十八 十九'.split(' ');
+ function chapterPriority(id){
+  const points=chapterWeights[id-1];
+  if(!points)return '';
+  const stars=points>=10?3:points>=6?2:1;
+  return `<span class="chapter-stars" aria-label="重点 ${stars} 星">${'★'.repeat(stars)}</span><span class="chapter-weight">讲义参考 ${points} 分</span>`;
+ }
+ const primary=Q.filter(q=>q.kind!=='variant');
+ const fmtDate=t=>new Date(t).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});
+ const pct=(a,b)=>b?Math.round(a/b*100):0;
+ const tag=(s,cls='')=>`<span class="tag ${cls}">${esc(s)}</span>`;
+ const button=(label,action,extra='',cls='')=>`<button class="btn ${cls}" data-action="${action}" ${extra}>${label}</button>`;
+ try{const raw=localStorage.getItem(LS);if(raw)P=C.parseImport(raw);const theme=localStorage.getItem('finance26:theme');if(theme)document.documentElement.dataset.theme=theme;}catch(e){storageOK=false;setTimeout(()=>toast('本机记录未能读取，请保留备份文件；可继续做题。'),500);}
+ function readSession(text){try{const raw=JSON.parse(text||'null');if(raw&&['practice','exam'].includes(raw.mode)&&Array.isArray(raw.ids)&&raw.ids.length>0&&raw.ids.length<=500&&raw.ids.every(id=>byId.has(id))&&new Set(raw.ids).size===raw.ids.length&&Number.isInteger(raw.index)&&raw.index>=0&&raw.index<raw.ids.length&&raw.picks&&typeof raw.picks==='object'&&!Array.isArray(raw.picks)&&Object.entries(raw.picks).every(([id,p])=>raw.ids.includes(id)&&typeof p==='string'&&p===C.normalize(p))&&raw.submitted&&typeof raw.submitted==='object'&&!Array.isArray(raw.submitted)&&Object.entries(raw.submitted).every(([id,s])=>raw.ids.includes(id)&&s===true)&&Number.isFinite(raw.start)&&raw.start>0&&Number.isFinite(raw.deadline)&&typeof raw.title==='string'&&raw.title.length<200){raw.id=raw.id||'run-'+raw.start;if(!/^[a-zA-Z0-9:_-]{1,100}$/.test(raw.id))return null;return raw;}}catch(e){}return null;}
+ try{session=readSession(localStorage.getItem(SS));}catch(e){}
+ function syncShared(){try{const stored=localStorage.getItem(LS);if(stored)P=C.merge(P,C.parseImport(stored));const incoming=readSession(localStorage.getItem(SS));if(JSON.stringify(incoming)!==JSON.stringify(session)){session=incoming;return true;}}catch(e){}return false;}
+ function toast(s){const el=$('#toast');el.textContent=s;el.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('visible'),3500);}
+ function status(){const el=$('#save-status');el.textContent=storageOK?'本机已保存':'保存失败 · 请导出';el.classList.toggle('error',!storageOK);}
+ function save(){try{P=C.persistProgress(localStorage,LS,P);if(session)localStorage.setItem(SS,JSON.stringify(session));else localStorage.removeItem(SS);storageOK=true;}catch(e){storageOK=false;toast('浏览器未能保存，请及时导出进度文件。');}status();return storageOK;}
+ function go(v){if(location.hash==='#'+v)render();else location.hash=v;window.scrollTo({top:0,behavior:'instant'});}
+ function askConfirm(title,text,fn,label='确认'){confirmAction=fn;$('#confirm-title').textContent=title;$('#confirm-text').textContent=text;$('#confirm-ok').textContent=label;$('#confirm-dialog').showModal();}
+ function header(title,desc){return `<div class="page-heading"><h1>${esc(title)}</h1><p>${esc(desc)}</p></div>`;}
+ function blank(title,desc,btn=''){return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(desc)}</p>${btn}</div>`;}
+ function backup(){return `<section class="panel backup"><div><h3>进度备份</h3><p>换电脑前导出进度，在另一台设备导入。每个人的记录独立保存在各自浏览器。</p></div><div class="actions">${button('↓ 导出进度','export')}${button('↑ 导入进度','import')}</div></section>`;}
+ function home(){
+  const stats=C.stats(primary,P);
+  const today=P.days[C.dayKey(Date.now())]?.attempts||0;
+  const due=Q.filter(q=>C.isWrong(P.q[q.id])&&P.q[q.id].dueAt<=Date.now()).length;
+  const resume=session?'<div class="notice row between"><span>未完成：'+esc(session.title)+'</span>'+button('继续作答','resume','','small')+'</div>':'';
+  const shortcuts=[
+   ['章节练习','从第一章开始，或选择下方章节','start-chapter','data-id="1"'],
+   ['错题复习',stats.wrong?'还有 '+stats.wrong+' 题待巩固':'目前没有错题','nav','data-view="review"'],
+   ['整卷模拟','2024 年真题 · 限时 150 分钟','nav','data-view="papers"']
+  ];
+  const covered=B.chapters.filter(ch=>primary.some(q=>q.chapter===ch.id));
+  return `${resume}<section class="panel overview">
+   <div class="overview-heading"><div class="bank-count"><b>${primary.length}</b><span>原题</span></div><div><h1>《财务与会计》冲刺练习</h1><p>第一章 39 题 · 2024 年真题 80 小题</p></div></div>
+   <div class="overview-stats">
+    <div><b>${stats.done}<small>/${stats.total}</small></b><span>已做小题</span></div>
+    <div><b>${stats.done?pct(stats.correct,stats.done)+'%':'—'}</b><span>最近正确率</span></div>
+    <div><b>${today}</b><span>今天做题</span></div>
+    <div><b class="due-count">${due}</b><span>今天该复习</span></div>
+   </div>
+  </section>
+  <section class="practice-shortcuts" aria-label="快捷练习">${shortcuts.map(([title,desc,action,extra])=>
+   `<button class="panel" data-action="${action}" ${extra}><strong>${title}</strong><span>${desc}</span></button>`).join('')}</section>
+  <section class="panel"><div class="section-heading"><h2>按章节</h2><span class="chapter-legend">星级按讲义参考分值：1–5 分 ★ · 6–9 分 ★★ · 10 分及以上 ★★★</span>${button('全部章节','nav','data-view="chapters"','small')}</div>
+   ${covered.map(ch=>{
+    const current=C.stats(primary.filter(q=>q.chapter===ch.id),P);
+    return `<div class="chapter-progress"><div class="chapter-caption"><strong>第${chapterOrdinals[ch.id-1]}章 ${esc(ch.name)}</strong> ${chapterPriority(ch.id)}</div><div class="chapter-meter"><div class="progress-track"><i style="width:${pct(current.done,current.total)}%"></i></div><span class="small muted num">${current.done}/${current.total} 已做</span></div>${button('练这章','start-chapter','data-id="'+ch.id+'"','small')}</div>`;
+   }).join('')}
+  </section>
+  <section class="panel"><div class="section-heading"><h2>按题型</h2></div><div class="type-shortcuts">
+   ${Object.entries(types).map(([type,name])=>`<button class="btn" data-action="start-type" data-id="${type}"><strong>${name}</strong><span>${primary.filter(q=>q.type===type).length} 小题</span></button>`).join('')}
+  </div></section>
+  <section class="panel row between"><div><h2>举一反三</h2><p class="note">6 道预生成的 AI 变式题</p></div>${button('练变式','start-variants')}</section>
+  ${examHistory()}${backup()}`;
+ }
+ function chapters(){
+  const rows=B.chapters.map(ch=>{const qs=primary.filter(q=>q.chapter===ch.id),s=C.stats(qs,P),n=qs.filter(q=>q.kind==='chapter').length;return `<tr><td><div class="chapter-name"><span class="index-dot">${String(ch.id).padStart(2,'0')}</span><div><strong>${esc(ch.name)}</strong> ${chapterPriority(ch.id)}<div class="small muted mobile-only">${n?'章节题 '+n+' · ':''}真题 ${qs.length-n}</div></div></div></td><td class="hide-mobile num">${n||'—'} / ${qs.length-n}</td><td><span class="small muted num">${s.done}/${s.total}</span><div class="progress-track"><i style="width:${pct(s.done,s.total)}%"></i></div></td><td class="chapter-action">${button('练习 →','start-chapter',`data-id="${ch.id}" ${qs.length?'':'disabled'}`,'small')}</td></tr>`;}).join('');
+  return `${header('章节练习','第一章已整理完整练习。其他章节目前收录 2024 年对应真题，后续可继续补题。')}<section class="panel"><table class="chapter-table"><thead><tr><th>章节</th><th class="hide-mobile">章节题 / 真题</th><th>已练 / 收录</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>`;
+ }
+ function papers(){return `${header('真题与整卷模拟','整卷练习随答随看解析；模拟考试限时 150 分钟，交卷后统一查看答案。')}<section class="paper-card"><div class="paper-year">2024<small>历年真题</small></div><div><div class="row between"><h2>财务与会计 · 真题试卷</h2>${tag('完整收录','green')}</div><div class="paper-meta"><span>80 小题</span><span>140 分</span><span>150 分钟</span><span>单选 / 多选 / 计算 / 综合</span></div><div class="actions">${button('整卷练习 →','start-paper','','primary')}${button('限时模拟考试','start-exam')}</div><p class="note" style="margin-top:13px">来源：用户提供的机构整理版。原题保留年度口径，答案与解析可回看原书页面。</p></div></section><div class="notice">资料中的 2020—2023 年真题尚未导入本版；三套模拟卷缺配套解析，暂不提供自动判分。新增题库后会在这里显示。</div>${session?.mode==='exam'?`<section class="panel row between"><div><h3>有一场考试尚未交卷</h3><p class="note">关闭页面后仍按原定截止时间计时。</p></div>${button('继续考试','resume','','primary')}</section>`:''}${examHistory()}`;}
+ function examHistory(){if(!P.exams.length)return '';return `<section class="panel"><div class="section-heading"><h2>最近模拟成绩</h2><span class="small">保留最近 100 次</span></div>${P.exams.slice(0,5).map(e=>`<div class="quick-item"><div><h3>2024 年真题 · ${fmtDate(e.at)}</h3><p>用时 ${Math.floor(e.seconds/60)} 分 ${e.seconds%60} 秒</p></div><strong class="num">${e.score} / ${e.max}</strong>${button('看报告','report',`data-id="${esc(e.id)}"`,'small')}</div>`).join('')}</section>`;}
+ function review(){
+  const tabs=[['all','待巩固错题'],['due','到期复习'],['star','我的收藏'],['mastered','已掌握']];
+  let qs=Q.filter(q=>filter==='star'?P.stars[q.id]?.value:filter==='mastered'?P.q[q.id]?.wrong>0&&P.q[q.id]?.streak>=3:filter==='due'?C.isWrong(P.q[q.id])&&P.q[q.id].dueAt<=Date.now():C.isWrong(P.q[q.id]));
+  if(search)qs=qs.filter(q=>(q.stem+q.options.join('')).includes(search));
+  return `${header('错题与收藏','答错后 12 小时进入复习；连续答对后间隔拉长，连对 3 次标记为掌握。')}<div class="filters">${tabs.map(([k,t])=>`<button class="chip ${filter===k?'active':''}" data-action="review-filter" data-filter="${k}">${t}</button>`).join('')}<input class="search" id="review-search" type="search" placeholder="搜索题干或选项" value="${esc(search)}" aria-label="搜索错题或收藏"></div>${qs.length?`<section class="panel"><div class="section-heading"><span class="small muted">共 ${qs.length} 题</span>${button('开始这一组 →','review-start',`data-ids="${qs.map(q=>q.id).join(',')}"`,'primary small')}</div>${qs.map(q=>listRow(q)).join('')}</section>`:blank(filter==='star'?'还没有收藏的题':'这里暂时没有题目',filter==='due'?'错题将在答错 12 小时后进入到期复习，也可以切换到“待巩固错题”立即练习。':'练习时收藏想回看的题；答错的题会自动进入错题本。',button('去练习 →','nav','data-view="chapters"','primary'))}`;
+ }
+ function listRow(q){const r=P.q[q.id];return `<div class="list-item"><div>${tag(types[q.type])} ${tag(q.kind==='past'?q.year+' 年真题':q.kind==='variant'?'AI 变式题':'第一章练习')}<div class="list-stem">${esc(q.stem)}</div><div class="list-meta">${esc(chapterName(q.chapter))}${r?` · 已练 ${r.attempts} 次 · 连对 ${r.streak} 次`:''}</div></div>${button('重练','one',`data-id="${q.id}"`,'small')}</div>`;}
+ function knowledge(){const cards=(B.knowledge||[]).filter(k=>!search||(k.title+k.body+k.formula).includes(search));return `${header('知识点','根据提供的讲义与题目解析整理的学习卡片，可直接跳转对应练习。')}<input class="search" id="kp-search" type="search" placeholder="搜索知识点、公式" value="${esc(search)}" aria-label="搜索知识卡片"><div class="knowledge-grid">${cards.map(k=>`<article class="kp-card">${tag('第一版 · 重点整理','green')}<h2>${esc(k.title)}</h2><p>${esc(k.body)}</p>${k.formula?`<div class="formula">${esc(k.formula)}</div>`:''}${button('练相关题 →','kp-start',`data-id="${k.id}"`,'small')}</article>`).join('')}</div>${!cards.length?blank('没有匹配的知识点','试试更短的关键词。'):''}`;}
+ function begin(ids,title,mode='practice'){
+  syncShared();
+  ids=[...new Set(ids)].filter(id=>byId.has(id));if(!ids.length){toast('这一组暂时没有可用题目。');return;}
+  const start=()=>{session={id:'run-'+Date.now()+'-'+Math.random().toString(36).slice(2,10),mode,ids,index:0,picks:{},submitted:{},title,start:Date.now(),deadline:Date.now()+150*60000};save();go('practice');};
+  if(session?.mode==='exam')askConfirm('替换当前考试？','当前考试尚未交卷，替换后本场未提交作答将丢弃。也可以取消并继续原考试。',start,'替换并开始');else start();
+ }
+ function current(){return session?byId.get(session.ids[session.index]):null;}
+ function practice(){
+  if(!session)return blank('还没有开始练习','选一个章节，或者做一套完整真题。',button('选择练习 →','nav','data-view="chapters"','primary'));
+  const q=current(),exam=session.mode==='exam',done=!!session.submitted[q.id]&&!exam,pick=session.picks[q.id]||'',g=done?C.grade(q,pick):null;
+  const selected=a=>pick.includes(a),isMulti=['multi','comp'].includes(q.type),answered=session.ids.filter(id=>session.picks[id]).length;
+  const body=`<article class="question"><div class="question-meta"><span class="question-no">NO. ${String(session.index+1).padStart(2,'0')}</span>${tag(types[q.type],'green')}${tag(q.points+' 分')}${q.kind==='variant'?tag('AI 变式 · 预生成','amber'):tag(q.kind==='past'?'2024 年真题':'2026 章节练习')}</div>${q.material?`<details class="material" open><summary>阅读材料 · ${q.group?.includes('61')||q.group?.includes('65')?'计算题':'综合分析题'}</summary><div class="material-body">${esc(q.material)}</div></details>`:''}<div class="stem">${esc(q.stem)}</div><div class="options" role="group" aria-label="答案选项">${q.options.map((o,i)=>{const a=String.fromCharCode(65+i);return `<button class="option ${selected(a)?'selected':''} ${done&&q.answer.includes(a)?'correct':''} ${done&&selected(a)&&!q.answer.includes(a)?'incorrect':''}" data-action="pick" data-letter="${a}" aria-pressed="${selected(a)}" ${done?'disabled':''}><span class="option-letter">${a}</span><span>${esc(o)}</span></button>`;}).join('')}</div><div class="question-actions"><button class="star-btn ${P.stars[q.id]?.value?'on':''}" data-action="star" aria-pressed="${!!P.stars[q.id]?.value}">${P.stars[q.id]?.value?'★ 已收藏':'☆ 收藏本题'}</button><div class="actions">${!done&&!exam?button('不会，查看解析','giveup','','small'):''}${!done&&!exam?button('提交答案','submit',pick?'':'disabled','primary'):button(session.index===session.ids.length-1?(exam?'检查并交卷':'查看练习小结'):'下一题 →',session.index===session.ids.length-1?(exam?'submit-exam':'summary'):'next','','primary')}</div></div><p class="keyboard-hint">${isMulti?'可选择多个选项。':'请选择一个选项。'}快捷键：A–E 选项 · Enter 提交 / 下一题 · ← → 切题</p>${done?resultHTML(q,pick,g):''}</article>`;
+  return `<div class="practice-top"><div><div class="eyebrow">${exam?'限时模拟':'逐题练习'}</div><div class="practice-title">${esc(session.title)}</div></div><div class="actions"><span class="practice-count">${session.index+1} / ${session.ids.length}</span>${button('← 返回','nav',`data-view="${exam?'papers':'chapters'}"`,'small')}</div></div><div class="practice-layout ${exam?'exam-layout':'study-layout'}"><div>${body}<div class="row between" style="margin-top:14px">${button('← 上一题','prev',session.index===0?'disabled':'')}${button('下一题 →','next',session.index===session.ids.length-1?'disabled':'')}</div></div><aside class="sidebar"><details ${exam?'open':''}><summary>${exam?'考试答题卡':'练习答题卡'}</summary>${exam?'<div id="clock" class="clock" aria-label="剩余时间"></div><p class="note">按原定截止时间计时<br>到时自动交卷</p>':`<p class="note">已提交 ${Object.keys(session.submitted).length} / ${session.ids.length} 题</p>`}<div class="answer-grid">${session.ids.map((id,i)=>{const graded=session.submitted[id]&&!exam?C.grade(byId.get(id),session.picks[id]):null;return `<button class="answer-cell ${i===session.index?'current':''} ${graded?graded.status==='correct'?'answered':graded.status==='partial'?'partial':'wrong':session.picks[id]?'answered':''}" data-action="jump" data-index="${i}" aria-label="第 ${i+1} 题${i===session.index?'，当前题':''}" ${i===session.index?'aria-current="step"':''}>${i+1}</button>`;}).join('')}</div><div class="legend"><span><i></i>${exam?'已作答':'已答对'}</span>${!exam?'<span><i class="red"></i>待巩固</span>':''}</div>${exam?`<p class="note" style="margin-top:15px">已作答 ${answered} / ${session.ids.length} 题</p>${button('交卷并查看成绩','submit-exam','','primary')}`:button('查看练习小结','summary')}<p class="note" style="margin-top:16px">作答自动保存在当前浏览器。<br>可以关闭页面后继续。</p></details></aside></div>`;
+ }
+ function resultHTML(q,pick,g){return `<section class="result ${g.status==='correct'?'':g.status==='partial'?'partial':'wrong'}"><div class="result-header"><strong>${g.status==='correct'?'✓ 回答正确':g.status==='partial'?'少选，获得部分分数':g.status==='blank'?'未作答':'需要再巩固'}</strong><span class="num">${g.score} / ${g.max} 分</span></div><div class="result-body"><div class="answer-values"><span>正确答案<strong>${esc(q.answer)}</strong></span><span>你的答案<strong>${esc(pick||'—')}</strong></span></div><h3>答案解析</h3><div class="explanation">${esc(q.explanation)}</div><p class="note" style="margin-top:15px">${q.kind==='variant'?'AI 预生成变式题，已复算；不是历年真题。':esc(q.source.label)+' · 原题第 '+q.source.page+' 页 · 解析第 '+q.answerPage+' 页'}${q.kind==='past'?'<br>本题保留原年度口径，请结合备考年度讲义复习。':''}</p><div class="source-links">${q.kind!=='variant'?button('查看原题页','source',`data-id="${q.id}" data-source="question"`,'small')+button('查看原书解析页','source',`data-id="${q.id}" data-source="answer"`,'small'):''}${button('再练一道类似题 →','similar',`data-id="${q.id}"`,'small')}${button('复制题目去问 AI','copy-question',`data-id="${q.id}" data-pick="${esc(pick||'')}"`,'small')}</div></div></section>`;}
+ function questionPrompt(question, pick) {
+  const sections = [
+   '我正在备考税务师《财务与会计》，请帮助我理解下面这道题。',
+   '题型：' + types[question.type],
+   '来源：' + question.source.label
+  ];
+  if (question.material) sections.push('【材料背景】\n' + question.material);
+  sections.push(
+   '【题目】\n' + question.stem,
+   '【选项】\n' + question.options.map((option, index) => String.fromCharCode(65 + index) + '. ' + option).join('\n'),
+   '【标准答案】' + question.answer,
+   '【我的答案】' + (pick || '未作答'),
+   '【现有解析】\n' + question.explanation,
+   '请先说明本题考查的知识点，再用初学者能理解的方式逐步解释。涉及计算时请列出公式、代入值、单位和每一步结果，并解释其他选项为什么错误。请核对原解析，如发现矛盾或不确定之处，明确指出，不要为了符合标准答案而编造理由。历年题请说明适用年度，结合备考年度时注明需要核实的变化。',
+   '【我想追问的地方】\n（请在这里补充你的疑问）'
+  );
+  return sections.join('\n\n');
+ }
+ async function copyQuestion(question, pick) {
+  const text = questionPrompt(question, pick);
+  try {
+   if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+   await navigator.clipboard.writeText(text);
+   toast('已复制，粘贴到 Codex 或 ChatGPT 后补充你的疑问。');
+   return;
+  } catch (error) {
+   // Keep the complete text selectable when a mobile browser blocks clipboard access.
+   const dialog = $('#source-dialog');
+   $('#source-title').textContent = '复制题目去问 AI';
+   $('#source-pages').innerHTML = '<p class="note">浏览器未允许自动复制，请长按下方文字全选并复制。</p><textarea id="question-copy-text" readonly aria-label="待复制的题目与解析" style="width:100%;min-height:50vh"></textarea>';
+   if (!dialog.open) dialog.showModal();
+   const field = $('#question-copy-text');
+   field.value = text;
+   field.focus();
+   field.select();
+   field.setSelectionRange(0, text.length);
+   try {
+    if (document.execCommand('copy')) {
+     dialog.close();
+     toast('已复制，粘贴到 Codex 或 ChatGPT 后补充你的疑问。');
+    }
+   } catch (error) { /* The selected text remains available for manual copying. */ }
+  }
+ }
+ function choose(letter){const q=current();if(!q||session.submitted[q.id]&&session.mode!=='exam')return;const old=session.picks[q.id]||'';session.picks[q.id]=['single','calc'].includes(q.type)?letter:C.normalize(old.includes(letter)?old.replace(letter,''):old+letter);save();render(true);}
+ function commit(giveup=false){const q=current();if(!q||session.mode==='exam'||session.submitted[q.id])return;if(!giveup&&!session.picks[q.id])return;if(giveup)session.picks[q.id]='';C.record(P,q,session.picks[q.id]||'');session.submitted[q.id]=true;save();render(true);}
+ function move(i){if(!session)return;session.index=Math.min(session.ids.length-1,Math.max(0,i));save();render();window.scrollTo({top:0,behavior:'instant'});}
+ function summary(){if(!session)return blank('没有进行中的练习','从章节练习开始。');if(session.mode==='exam')return practice();const qs=session.ids.filter(id=>session.submitted[id]).map(id=>byId.get(id));const score=qs.reduce((s,q)=>s+C.grade(q,session.picks[q.id]).score,0),max=qs.reduce((s,q)=>s+q.points,0),right=qs.filter(q=>C.grade(q,session.picks[q.id]).status==='correct').length;return `${header('练习小结',session.title,'本次练习 / SUMMARY')}<section class="panel"><div class="report-summary"><div><div class="muted small">本次已提交题目得分</div><div class="score-big">${score}<small> / ${max}</small></div><p class="note">已提交 ${qs.length}/${session.ids.length} 题 · 完全答对 ${right} 题</p></div><div class="actions">${button('继续练习','resume','','primary')}${button('重练本次错题','session-wrong')}</div></div></section><section class="panel"><h2>本次作答</h2>${qs.length?qs.map(q=>listRow(q)).join(''):'<p class="note" style="margin-top:15px">尚未提交题目。返回练习，选择选项后点击“提交答案”。</p>'}</section>`;}
+ let submitting=false;
+ function finishExam(auto=false){if(!session||session.mode!=='exam'||submitting)return;const expectedId=session.id;const act=()=>{
+  const commitExam=()=>{syncShared();if(!session||session.mode!=='exam'||session.id!==expectedId){const rec=P.exams.find(e=>e.id===expectedId);if(rec){activeReport=rec.id;go('report');}else{render();toast('考试已在其他标签页更新，请查看当前状态。');}return;}
+   const result=C.submitExam(P,session,Q);activeReport=result.record.id;session=null;save();if($('#confirm-dialog').open)$('#confirm-dialog').close();go('report');if(auto)toast('考试时间已到，已自动交卷。');};
+  submitting=true;const job=navigator.locks?navigator.locks.request('finance26-exam-submit',commitExam):Promise.resolve().then(commitExam);job.catch(()=>toast('交卷未完成，请导出备份并重试。')).finally(()=>{submitting=false;});
+ };if(auto)act();else{const left=session.ids.filter(id=>!session.picks[id]).length;askConfirm('确认交卷？',left?`还有 ${left} 题未作答，交卷后将按未答计 0 分。`:'所有题目均已作答，交卷后即可查看成绩和解析。',act,'交卷');}}
+ function report(){const rec=P.exams.find(e=>e.id===activeReport)||P.exams[0];if(!rec)return blank('还没有考试报告','完成一次限时考试后，报告会保存在这里。',button('选择真题','nav','data-view="papers"','primary'));const qs=rec.ids.map(id=>byId.get(id)).filter(Boolean),pass=rec.score>=rec.max*.6;const rows=Object.entries(types).map(([type,name])=>{const arr=qs.filter(q=>q.type===type);return `<div class="report-type">${name}<strong>${arr.reduce((s,q)=>s+C.grade(q,rec.picks[q.id]).score,0)} <small>/ ${arr.reduce((s,q)=>s+q.points,0)}</small></strong></div>`;}).join('');return `${header('考试成绩','2024 年真题 · '+fmtDate(rec.at),'模拟考试 / REPORT')}<section class="panel"><div class="report-summary"><div><p class="muted small">本次成绩</p><div class="score-big">${rec.score}<small> / ${rec.max}</small></div><p class="note">用时 ${Math.floor(rec.seconds/60)} 分 ${rec.seconds%60} 秒 · ${pass?'达到本卷 60% 参考线':'继续巩固，再来一次'}</p></div>${button('重练本卷错题','report-wrong',`data-id="${rec.id}"`,'primary')}</div><div class="report-types">${rows}</div></section><section class="panel"><div class="section-heading"><h2>逐题回看</h2><span class="small">点击题目查看本次作答与解析</span></div>${qs.map(q=>{const g=C.grade(q,rec.picks[q.id]);return `<div class="list-item"><div>${tag(types[q.type])} ${tag(g.score+' / '+g.max+' 分',g.status==='correct'?'green':'red')}<p class="list-stem">${q.number}. ${esc(q.stem)}</p></div>${button('解析','report-detail',`data-exam="${rec.id}" data-id="${q.id}"`,'small')}</div>`;}).join('')}</section>`;}
+ function showSource(q,kind){const chapter=q.kind==='chapter',prefix=chapter?'chapter':'past',start=kind==='answer'?q.answerPage:(q.materialPage||q.source.page),end=kind==='answer'?Math.min(q.answerEndPage||start,start+1):q.source.page;$('#source-title').textContent=kind==='answer'?'原书答案与解析':'原书题目与材料';$('#source-pages').innerHTML=`<p class="note">原书页面用于核对公式、表格和会计分录，可能同时包含相邻题目。</p>`+Array.from({length:end-start+1},(_,i)=>start+i).map(n=>`<p class="small">PDF 第 ${n} 页</p><img src="assets/source/${prefix}-${kind==='answer'?'a':'q'}-${String(n).padStart(3,'0')}.jpg" alt="${kind==='answer'?'答案解析':'题目'}原页，第 ${n} 页" loading="lazy">`).join('');$('#source-dialog').showModal();}
+ function showReportDetail(rec,q){const pick=rec.picks[q.id]||'',g=C.grade(q,pick);$('#source-title').textContent='本次考试 · 第 '+q.number+' 题';$('#source-pages').innerHTML=`<div class="stem">${esc(q.stem)}</div>${q.material?`<details class="material"><summary>查看材料</summary><div class="material-body">${esc(q.material)}</div></details>`:''}<div class="options">${q.options.map((o,i)=>`<div class="option ${q.answer.includes(String.fromCharCode(65+i))?'correct':''}"><span class="option-letter">${String.fromCharCode(65+i)}</span><span>${esc(o)}</span></div>`).join('')}</div>${resultHTML(q,pick,g)}`;$('#source-dialog').showModal();}
+ function render(keepScroll=false){const y=window.scrollY;const cardOpen=document.querySelector('.study-layout .sidebar details')?.open;view=location.hash.slice(1)||'home';if(!['home','chapters','papers','review','knowledge','practice','summary','report'].includes(view))view='home';document.querySelectorAll('[data-nav]').forEach(a=>{const active=a.dataset.nav===view||(view==='practice'||view==='summary')&&a.dataset.nav==='chapters'||view==='report'&&a.dataset.nav==='papers';if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});const n=Q.filter(q=>C.isWrong(P.q[q.id])).length;$('#wrong-badge').hidden=!n;$('#wrong-badge').textContent=n;main.innerHTML=({home,chapters,papers,review,knowledge,practice,summary,report}[view])();if(cardOpen&&view==='practice'){const card=document.querySelector('.study-layout .sidebar details');if(card)card.open=true;}status();updateClock();if(keepScroll)window.scrollTo(0,y);}
+ function updateClock(){if(!session||session.mode!=='exam')return;const left=Math.max(0,Math.ceil((session.deadline-Date.now())/1000)),el=$('#clock');if(el){el.textContent=String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0');el.classList.toggle('low',left<600);}if(!left)finishExam(true);}
+ document.addEventListener('click',e=>{const t=e.target.closest('[data-action]');if(!t)return;const a=t.dataset.action,id=t.dataset.id;
+  if(['pick','submit','giveup','next','prev','jump','star','summary','session-wrong','submit-exam'].includes(a)&&syncShared()){render(true);toast('已同步其他标签页的作答，请继续。');return;}
+  switch(a){
+   case 'nav':go(t.dataset.view);break;
+   case 'theme':{const theme=document.documentElement.dataset.theme;const dark=theme?theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;document.documentElement.dataset.theme=dark?'light':'dark';try{localStorage.setItem('finance26:theme',dark?'light':'dark');}catch(e){}break;}
+   case 'start-chapter':{const n=+id,qs=primary.filter(q=>q.chapter===n).sort((a,b)=>(a.kind==='chapter'?0:1)-(b.kind==='chapter'?0:1)||a.number-b.number);begin(qs.map(q=>q.id),`第 ${n} 章 · ${chapterName(n)}`);break;}
+   case 'start-type':begin(primary.filter(q=>q.type===id).map(q=>q.id),types[id]+' · 专项练习');break;
+   case 'start-paper':begin(Q.filter(q=>q.kind==='past').map(q=>q.id),'2024 年真题 · 整卷练习');break;
+   case 'start-exam':askConfirm('开始 150 分钟模拟考试','本卷共 80 小题、140 分。开始后持续计时，关闭页面不会暂停。交卷前不显示答案。',()=>begin(Q.filter(q=>q.kind==='past').map(q=>q.id),'2024 年真题 · 限时模拟','exam'),'开始考试');break;
+   case 'start-wrong':begin(Q.filter(q=>C.isWrong(P.q[q.id])).map(q=>q.id),'错题巩固');break;
+   case 'start-variants':begin(Q.filter(q=>q.kind==='variant').map(q=>q.id),'AI 变式题 · 举一反三');break;
+   case 'one':begin([id],'专项重练');break;
+   case 'review-start':begin(t.dataset.ids.split(','),'错题与收藏 · 专项练习');break;
+   case 'kp-start':{const k=B.knowledge.find(k=>k.id===id);begin(Q.filter(q=>k.related.includes(q.id)).map(q=>q.id),k.title+' · 专项练习');break;}
+   case 'similar':{const q=byId.get(id),matches=Q.filter(x=>x.id!==id&&(x.related?.includes(id)||q.related?.includes(x.id)));const pool=matches.length?matches:Q.filter(x=>x.id!==id&&x.chapter===q.chapter&&x.type===q.type);if(!pool.length){toast('本题暂未收录类似题，后续补充。');break;}if($('#source-dialog').open)$('#source-dialog').close();begin([pool[Math.floor(Math.random()*pool.length)].id],matches.length?'相同考点 · 变式练习':'同章节同题型 · 补充练习');break;}
+   case 'review-filter':filter=t.dataset.filter;render();break;
+   case 'resume':go('practice');break;
+   case 'pick':choose(t.dataset.letter);break;
+   case 'submit':commit();break;
+   case 'giveup':commit(true);break;
+   case 'next':move(session.index+1);break;
+   case 'prev':move(session.index-1);break;
+   case 'jump':move(+t.dataset.index);break;
+   case 'star':{const q=current();P.stars[q.id]={value:!P.stars[q.id]?.value,at:Date.now()};save();render(true);break;}
+   case 'summary':go('summary');break;
+   case 'session-wrong':{const ids=session.ids.filter(id=>session.submitted[id]&&C.grade(byId.get(id),session.picks[id]).status!=='correct');begin(ids,'本次错题重练');break;}
+   case 'submit-exam':finishExam();break;
+   case 'report':activeReport=id;go('report');break;
+   case 'report-wrong':{const rec=P.exams.find(x=>x.id===id);begin(rec.ids.filter(id=>byId.has(id)&&C.grade(byId.get(id),rec.picks[id]).status!=='correct'),'模拟考试错题重练');break;}
+   case 'report-detail':showReportDetail(P.exams.find(x=>x.id===t.dataset.exam),byId.get(id));break;
+   case 'copy-question':copyQuestion(byId.get(id),t.dataset.pick||'');break;
+   case 'source':showSource(byId.get(id),t.dataset.source);break;
+   case 'close-source':$('#source-dialog').close();break;
+   case 'cancel-confirm':$('#confirm-dialog').close();confirmAction=null;break;
+   case 'export':{const blob=new Blob([C.exportProgress(P)],{type:'application/json;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='财务与会计-进度-'+C.dayKey(Date.now())+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);toast('已导出答题记录、收藏和考试报告。');break;}
+   case 'import':$('#import-file').click();break;
+  }
+ });
+ $('#confirm-ok').addEventListener('click',()=>{const fn=confirmAction;confirmAction=null;$('#confirm-dialog').close();fn?.();});
+ $('#import-file').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>10000000)throw Error('文件超过 10 MB');const incoming=C.parseImport(await file.text()),merged=C.merge(P,incoming);P=merged;const saved=save();render();toast(saved?'进度已合并，同一题保留时间较新的记录。':'进度仅合并到当前页面，浏览器保存失败，请导出备份。');}catch(err){toast('导入失败：'+err.message);}finally{e.target.value='';}});
+ let searchTimer;document.addEventListener('input',e=>{if(!['review-search','kp-search'].includes(e.target.id))return;search=e.target.value;const id=e.target.id,pos=e.target.selectionStart;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{render();const el=document.getElementById(id);el?.focus();try{el?.setSelectionRange(pos,pos);}catch(e){}},200);});
+ document.addEventListener('keydown',e=>{if(view!=='practice'||!session||document.querySelector('dialog[open]')||e.ctrlKey||e.metaKey||e.altKey||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;if(syncShared()){render(true);return;}const q=current(),k=e.key.toUpperCase();if(/^[A-E]$/.test(k)&&k.charCodeAt(0)-65<q.options.length){e.preventDefault();choose(k);}else if(e.key==='Enter'){e.preventDefault();if(session.mode!=='exam'&&!session.submitted[q.id])commit();else if(session.index<session.ids.length-1)move(session.index+1);}else if(e.key==='ArrowRight'){e.preventDefault();move(session.index+1);}else if(e.key==='ArrowLeft'){e.preventDefault();move(session.index-1);}});
+ window.addEventListener('hashchange',()=>{search='';render();});
+ window.addEventListener('storage',e=>{if(e.key===LS||e.key===SS){syncShared();render(true);}});
+ setInterval(updateClock,1000);render();
+})();

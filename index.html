@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b6656">
+  <meta name="description" content="税务师财务与会计练习：章节、真题、错题和模拟考试。进度保存在本机浏览器，支持导出导入。">
+  <title>财务与会计 · 冲刺练习</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css?v=2">
+  <script defer src="data/bank.js?v=1"></script>
+  <script defer src="core.js?v=1"></script>
+  <script defer src="app.js?v=3"></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到内容</a>
+  <header class="top">
+    <div class="top-in">
+      <a class="brand" href="#home" aria-label="返回学习概览"><span class="brand-mark">会</span><span><strong>财务与会计</strong><small>税务师 · 2026 备考练习</small></span></a>
+      <div class="header-right"><span id="save-status" class="save-status" role="status">本机保存</span><button class="icon-btn" data-action="theme" aria-label="切换深浅色" title="切换深浅色">◐</button></div>
+    </div>
+    <nav class="tabs" aria-label="主导航"><div class="tabs-in">
+      <a href="#home" data-nav="home">首页</a><a href="#chapters" data-nav="chapters">章节练习</a><a href="#papers" data-nav="papers">整卷模拟</a><a href="#review" data-nav="review">错题与收藏 <span id="wrong-badge" class="badge" hidden></span></a><a href="#knowledge" data-nav="knowledge">知识点</a>
+    </div></nav>
+  </header>
+  <main id="main" class="wrap" tabindex="-1"><div class="empty">正在加载题库…</div></main>
+  <footer class="footer"><span>税务师 · 财务与会计</span><span>进度仅保存在当前浏览器，记得定期备份。</span></footer>
+  <input id="import-file" type="file" accept=".json,application/json" hidden>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <dialog id="source-dialog"><div class="dialog-top"><h2 id="source-title">原书页面</h2><button class="btn" data-action="close-source">关闭 ×</button></div><div id="source-pages"></div></dialog>
+  <dialog id="confirm-dialog"><h2 id="confirm-title"></h2><p id="confirm-text"></p><div class="actions"><button class="btn" data-action="cancel-confirm">再想一下</button><button class="btn primary" id="confirm-ok">确认</button></div></dialog>
+  <noscript>本网站需要启用 JavaScript 才能做题。题库和进度均在浏览器本地处理。</noscript>
+</body>
+</html>
