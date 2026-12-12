@@ -78,3 +78,9 @@ dialog{background:var(--sheet);color:var(--ink);border:1px solid var(--line);bor
 .reinforcement-mark{font-size:12px;color:var(--muted);margin:8px 0 15px;overflow-wrap:anywhere}
 .reinforcement-answer{margin-top:18px;padding:14px;background:var(--soft);border-left:3px solid var(--green)}
 .reinforcement-answer h3:not(:first-child){margin-top:15px}.reinforcement-answer ol{padding-left:22px}.reinforcement-answer .note{margin-top:12px}
+
+.subject-tabs{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.subject-tabs button{border:0;background:transparent;padding:6px 12px;cursor:pointer;font-weight:600;color:var(--muted);font-size:13px;white-space:nowrap;min-height:34px}
+.subject-tabs button+button{border-left:1px solid var(--line)}
+.subject-tabs button[aria-pressed=true]{background:var(--green);color:var(--button-ink)}
+@media(max-width:700px){.top-in{flex-wrap:wrap;row-gap:10px}.top-in .brand{order:1}.top-in .header-right{order:2;margin-left:auto}#subject-nav{order:3;width:100%}.subject-tabs button{flex:1;padding:6px 8px;font-size:13px}}
