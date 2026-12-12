@@ -84,3 +84,22 @@ dialog{background:var(--sheet);color:var(--ink);border:1px solid var(--line);bor
 .subject-tabs button+button{border-left:1px solid var(--line)}
 .subject-tabs button[aria-pressed=true]{background:var(--green);color:var(--button-ink)}
 @media(max-width:700px){.top-in{flex-wrap:wrap;row-gap:10px}.top-in .brand{order:1}.top-in .header-right{order:2;margin-left:auto}#subject-nav{order:3;width:100%}.subject-tabs button{flex:1;padding:6px 8px;font-size:13px}}
+
+/* 专项补强 */
+.practice-shortcuts{grid-template-columns:repeat(4,minmax(0,1fr))}
+.boost-tools,.boost-log-row,.boost-topic{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.boost-tools>div{flex:1 1 220px}
+.boost-log-row,.boost-topic{padding:16px 0;border-top:1px solid var(--line);font-size:14px}
+.boost-topic:last-child{padding-bottom:0}
+.boost-card,.boost-log,.boost-linked{overflow-wrap:anywhere}
+.boost-card .progress-track{margin:10px 0 18px}
+.boost-topic details{flex-basis:100%}
+.boost-topic summary,.boost-linked summary,.boost-log summary{cursor:pointer;color:var(--green);font-size:14px;font-weight:600}
+.boost-log[open]>summary,.boost-linked{margin-block:12px}
+.boost-card .note,.boost-tools .note{margin-top:5px}
+@media(max-width:700px){.practice-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}.tabs-in{gap:13px}.boost-tools .btn{width:100%}}
+
+.boost-table{overflow-x:auto;margin:12px 0}
+.boost-table table{table-layout:fixed;width:100%}
+.boost-table :is(th,td){white-space:pre-wrap;vertical-align:top;overflow-wrap:anywhere;padding:9px;font-size:13px}
+.boost-table :is(th,td):first-child{width:24%;font-weight:600}

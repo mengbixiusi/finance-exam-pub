@@ -5,7 +5,7 @@
  const number=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;
  const safeKey=k=>/^[a-zA-Z0-9:_-]{1,100}$/.test(k)&&!['__proto__','constructor','prototype'].includes(k);
  const normalize=s=>[...new Set(String(s||'').toUpperCase().replace(/[^A-E]/g,''))].sort().join('');
- function blank(){return {q:{},stars:{},days:{},exams:[],notes:{}};}
+ function blank(){return {q:{},stars:{},days:{},exams:[],notes:{},packs:[]};}
  function setNote(p,id,text,at=Date.now()){
   if(!safeKey(id)||typeof text!=='string'||text.length>10000||!number(at))throw Error('笔记格式不正确（最多10000字）');
   if(p.notes?.[id]&&at<=p.notes[id].at)throw Error('笔记更新时间必须较新');
@@ -31,10 +31,68 @@
  const isWrong=r=>!!r&&r.wrong>0&&r.streak<3;
  function normalizeDay(d){return d.events?d:{...d,baseAttempts:d.attempts,baseCorrect:d.correct,events:{}};}
  function stats(qs,p){return {total:qs.length,done:qs.filter(q=>p.q[q.id]).length,correct:qs.filter(q=>p.q[q.id]?.lastScore===q.points).length,wrong:qs.filter(q=>isWrong(p.q[q.id])).length,starred:qs.filter(q=>p.stars[q.id]?.value).length,attempts:qs.reduce((s,q)=>s+(p.q[q.id]?.attempts||0),0)};}
+ function validatePack(pack){
+  const check=(v,msg='补强包结构不正确')=>{if(!v)throw Error(msg);};
+  const text=(x,n=10000)=>{check(typeof x==='string'&&x.trim()&&x.length<=n,'补强内容为空或过长');return x;};
+  const list=(x,n,min=1)=>{check(Array.isArray(x)&&x.length>=min&&x.length<=n);return x;};
+  check(obj(pack)&&typeof pack.id==='string'&&/^[a-z0-9][a-z0-9_-]{0,39}$/.test(pack.id)&&safeKey(pack.id));
+  check(['finance','tax2','law'].includes(pack.subject)&&Number.isSafeInteger(pack.importedAt)&&pack.importedAt>0&&pack.importedAt<=8640000000000000);
+  const ids=new Set();
+  const topics=list(pack.topics,40).map(t=>{
+   check(obj(t));
+   const sourceIds=list(t.sourceIds,30).map(id=>{check(safeKey(text(id,100)));return id;});
+   const questions=list(t.questions,50).map(q=>{
+    check(obj(q)&&['single','multi'].includes(q.type));
+    const id=text(q.id,32);
+    check(/^[a-z0-9_-]+$/.test(id)&&!ids.has(id),'补强题编号重复或无效');ids.add(id);
+    const options=list(q.options,5,4).map(o=>text(o,2000)),answer=text(q.answer,5);
+    check(new Set(options.map(o=>o.trim())).size===options.length&&answer===normalize(answer)&&
+     [...answer].every(a=>a.charCodeAt(0)-65<options.length)&&(q.type==='single'?answer.length===1:answer.length>=2),'请核对补强题选项和答案');
+    return {id,type:q.type,stem:text(q.stem),options,answer,explanation:text(q.explanation)};
+   });
+   const comparison=list(t.comparison??[],20,0).map(row=>{
+    check(Array.isArray(row)&&row.length===3,'对比表每行需要三列');
+    return row.map(cell=>text(cell,1000));
+   });
+   check(comparison.length!==1,'对比表需要表头和内容');
+   return {topic:text(t.topic,100),comparison,sourceIds,reply:text(t.reply),steps:list(t.steps??[],30,0).map(x=>text(x)),
+    example:t.example===undefined||t.example===''?'':text(t.example),takeaway:text(t.takeaway),questions};
+  });
+  return {id:pack.id,subject:pack.subject,title:text(pack.title,100),topics,importedAt:pack.importedAt};
+ }
+ function parsePack(raw,at=Date.now()){
+  const data=decode(raw);
+  if(!obj(data)||data.app!=='finance26-pack'||data.version!==1)throw Error('请选择专项补强包，进度文件请用“导入进度”');
+  return validatePack({...data,importedAt:at});
+ }
+ function mergePacks(items){
+  const batches=new Map();
+  for(const item of items){
+   const current=batches.get(item.id);
+   if(current&&JSON.stringify({...current,importedAt:0})!==JSON.stringify({...item,importedAt:0}))throw Error('批次编号相同但内容不同，请使用新编号');
+   if(!current||item.importedAt<current.importedAt)batches.set(item.id,item);
+  }
+  return [...batches.values()].sort((a,b)=>b.importedAt-a.importedAt);
+ }
+ function packQuestions(pack){
+  return pack.topics.flatMap(({questions,...reinforcement})=>questions.map(q=>({...q,
+   id:'rb:'+pack.id+':'+q.id,kind:'boost',points:q.type==='single'?1.5:2,reinforcement,
+   source:{label:'专项补强 · '+pack.title}})));
+ }
+ function checkSources(p,banks){
+  for(const pack of p.packs){
+   const ids=new Set(banks[pack.subject]?.questions.map(q=>q.id));
+   if(pack.topics.some(t=>t.sourceIds.some(id=>!ids.has(id))))throw Error('找不到关联原题，请核对科目和题库版本');
+  }
+ }
  function validateProgress(p){
   if(!obj(p)||!obj(p.q)||!obj(p.stars)||!obj(p.days)||!Array.isArray(p.exams))throw Error('进度文件结构不完整');
   if(Object.keys(p.q).length>50000||Object.keys(p.stars).length>50000||p.exams.length>500)throw Error('进度文件过大');
   const out=blank();
+  if(p.packs!==undefined){
+   if(!Array.isArray(p.packs))throw Error('补强记录格式不正确');
+   out.packs=mergePacks(p.packs.map(validatePack));
+  }
   const notes=p.notes===undefined?{}:p.notes;
   if(!obj(notes)||Object.keys(notes).length>50000)throw Error('笔记记录格式不正确');
   for(const [key,r] of Object.entries(notes)){
@@ -65,14 +123,19 @@
   return out;
  }
  function exportProgress(p){return JSON.stringify({app:'finance26',version:1,exportedAt:new Date().toISOString(),progress:p},null,2);}
- function parseImport(text){
+ function decode(text){
   if(typeof text!=='string'||text.length>10000000)throw Error('文件过大或无法读取');
   let d;try{d=JSON.parse(text,(k,v)=>{if(['__proto__','constructor','prototype'].includes(k))throw Error('非法字段');return v;});}catch(e){throw Error('不是有效的进度 JSON 文件');}
+  return d;
+ }
+ function parseImport(text){
+  const d=decode(text);
   if(!obj(d)||d.app!=='finance26'||d.version!==1)throw Error('请选择本网站导出的进度文件');
   return validateProgress(d.progress);
  }
  function merge(local,incoming){
   const a=validateProgress(local),b=validateProgress(incoming);
+  a.packs=mergePacks([...a.packs,...b.packs]);
   for(const [key,r] of Object.entries(b.notes))if(!a.notes[key]||r.at>a.notes[key].at)a.notes[key]=r;
   for(const [key,r] of Object.entries(b.q))if(!a.q[key]||r.lastAt>a.q[key].lastAt)a.q[key]=r;
   for(const [key,r] of Object.entries(b.stars))if(!a.stars[key]||r.at>a.stars[key].at)a.stars[key]=r;
@@ -93,8 +156,13 @@
   p.exams.unshift(rec);p.exams=p.exams.slice(0,100);return {record:rec,already:false};
  }
  function persistProgress(storage,key,p){
-  let result=p;try{const stored=storage.getItem(key);if(stored)result=merge(p,parseImport(stored));}catch(e){/* A corrupt previous value must not prevent restoring valid progress. */}
-  storage.setItem(key,exportProgress(result));return result;
+  let previous;
+  const stored=storage.getItem(key);
+  if(stored)try{previous=parseImport(stored);}catch(e){/* Allow recovery from a damaged backup. */}
+  const result=previous?merge(p,previous):validateProgress(p);
+  const raw=exportProgress(result);
+  if(raw.length>3000000&&new TextEncoder().encode(raw).length>10000000)throw Error('合并后超过 10 MB，请先备份');
+  storage.setItem(key,raw);return result;
  }
- return {blank,setNote,grade,record,isWrong,stats,normalize,dayKey,exportProgress,parseImport,merge,validateProgress,submitExam,persistProgress};
+ return {parsePack,packQuestions,checkSources,blank,setNote,grade,record,isWrong,stats,normalize,dayKey,exportProgress,parseImport,merge,validateProgress,submitExam,persistProgress};
 });
