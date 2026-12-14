@@ -54,7 +54,11 @@
  function askConfirm(title,text,fn,label='确认'){confirmAction=fn;$('#confirm-title').textContent=title;$('#confirm-text').textContent=text;$('#confirm-ok').textContent=label;$('#confirm-dialog').showModal();}
  function header(title,desc){return `<div class="page-heading"><h1>${esc(title)}</h1><p>${esc(desc)}</p></div>`;}
  function blank(title,desc,btn=''){return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(desc)}</p>${btn}</div>`;}
- function backup(){return `<section class="panel backup"><div><h3>进度备份（含笔记和补强包）</h3><p>文件包含三科记录和个人讲解，请妥善保管。换电脑前导出，在另一台设备导入。每个人的记录独立保存在各自浏览器。</p></div><div class="actions">${button('↓ 导出进度','export')}${button('↑ 导入进度','import')}</div></section>`;}
+ function importZone(pack){
+  const title=pack?'导入补强包':'导入进度';
+  return button('<strong>↑ '+title+'</strong><span>拖入'+(pack?'补强包':'进度')+' JSON，或<u>点击选择文件</u></span>',pack?'import-pack':'import','data-drop="'+(pack?'pack':'progress')+'"','import-zone');
+ }
+ function backup(){return `<section class="panel backup"><div><h3>进度备份（含笔记和补强包）</h3><p>文件包含三科记录和个人讲解，请妥善保管。换电脑前导出，在另一台设备导入。每个人的记录独立保存在各自浏览器。</p></div><div class="actions">${button('↓ 导出进度','export')}</div>${importZone(false)}</section>`;}
  function noteHTML(q){
   const text=P.notes[q.id]?.text||'';
   return `<details class="question-note" data-note-id="${esc(q.id)}"><summary>✎ 记录疑问 / 做题感想 <span class="note-badge">${text.trim()?'已有笔记':''}</span></summary><label class="note-label" for="note-${esc(q.id)}">我的笔记（每题一份，可反复修改）</label><textarea id="note-${esc(q.id)}" data-note="${esc(q.id)}" maxlength="10000" rows="4" placeholder="例如：这题蒙对了；为什么这里用现值；解析哪一步没理解……">${esc(text)}</textarea><p class="note" data-note-status role="status">仅保存在本浏览器，随进度 JSON 导出；不会上传到公开站。</p></details>`;
@@ -99,7 +103,7 @@
  function boost(){
   const packs=P.packs.filter(p=>p.subject===subject);
   const intro=header('专项补强',B.title+' · 每次导入记一批，进度随作答更新。');
-  const tools='<section class="panel boost-tools"><div><h2>本地补强包</h2><p class="note">选择收到的补强 JSON 文件。重复导入不会重置练习，内容仅保存在当前浏览器。</p></div>'+button('导入补强包','import-pack','','primary')+'</section>';
+  const tools='<section class="panel boost-tools"><div><h2>本地补强包</h2><p class="note">选择收到的补强 JSON 文件。重复导入不会重置练习，内容仅保存在当前浏览器。</p></div>'+importZone(true)+'</section>';
   const history=P.packs.length?'<details class="panel boost-log"><summary>本地导入记录 · 三科共 '+P.packs.length+' 批</summary>'+P.packs.map(p=>
    '<div class="boost-log-row"><div><strong>'+esc(p.title)+'</strong><p class="note">'+subjectNames[p.subject]+' · '+esc(new Date(p.importedAt).toLocaleString('zh-CN'))+' · '+esc(p.id)+'</p></div><span>'+p.topics.length+' 个专题 · '+batchStats(C.packQuestions(p))+'</span></div>').join('')+'</details>':'';
   const cards=packs.map(p=>{
@@ -124,14 +128,18 @@
   }
   return [...groups].map(([t,items])=>'<details class="boost-linked"><summary>已有专项解答 · '+esc(t.topic)+'</summary>'+reinforcementHTML(items[0],true)+topicButtons(items)+'</details>').join('');
  }
- async function importLocal(input,isPack){
-  const file=input.files[0];if(!file)return;
+ async function importLocal(files,isPack){
+  if(files.length!==1)return toast('请一次选择一个 JSON 文件'); const file=files[0];
   try{
-   if(file.size>10000000)throw Error('文件超过 10 MB');
+   if(!/\.json$/i.test(file.name)&&file.type!=='application/json')throw Error('请选择 JSON 文件');if(file.size>10000000)throw Error('文件超过 10 MB');
    const raw=await file.text(),pack=isPack?C.parsePack(raw):null;
    syncShared();
    const incoming=pack?{...C.blank(),packs:[pack]}:C.parseImport(raw);
    C.checkSources(incoming,banks);
+   const summary=pack?'专项补强包 · '+subjectNames[pack.subject]+' · '+pack.topics.length+' 个专题 · '+C.packQuestions(pack).length+' 道题':
+    '进度备份 · '+Object.keys(incoming.q).length+' 道题的记录 · '+Object.keys(incoming.notes).length+' 条笔记记录 · '+incoming.packs.length+' 个补强包';
+   if(!confirm('导入预览\n'+file.name+'\n'+summary+'\n\n确认将这份文件合并到当前浏览器吗？'))return;
+   syncShared();
    const duplicate=pack&&P.packs.some(x=>x.id===pack.id);
    const merged=C.merge(P,incoming);
    try{P=C.persistProgress(localStorage,LS,merged);}
@@ -142,7 +150,7 @@
     toast(duplicate?'该批次已导入，已保留原有进度':'已导入 '+pack.title+'，已写入本地记录');
    }else{render();toast('已合并进度、笔记和补强记录。');}
   }catch(err){toast('导入失败：'+err.message);}
-  finally{input.value='';}
+
  }
  function home(){
   const stats=C.stats(primary,P);
@@ -339,8 +347,30 @@
   }
  });
  $('#confirm-ok').addEventListener('click',()=>{const fn=confirmAction;confirmAction=null;$('#confirm-dialog').close();fn?.();});
- $('#import-file').addEventListener('change',e=>importLocal(e.target,false));
- $('#pack-file').addEventListener('change',e=>importLocal(e.target,true));
+ document.addEventListener('dragover',e=>{
+  if(!e.dataTransfer.types.includes('Files'))return;
+  e.preventDefault();
+  const zone=e.target.closest('[data-drop]');
+  e.dataTransfer.dropEffect=zone?'copy':'none';
+  if(zone)zone.classList.add('dragging');
+ });
+ document.addEventListener('dragleave',e=>e.target.closest('[data-drop]')?.classList.remove('dragging'));
+ document.addEventListener('drop',e=>{
+  if(!e.dataTransfer.types.includes('Files'))return;
+  e.preventDefault();
+  const zone=e.target.closest('[data-drop]');
+  if(!zone)return;
+  zone.classList.remove('dragging');
+  importLocal(e.dataTransfer.files,zone.dataset.drop==='pack');
+ });
+ function pickFile(input,pack){
+  const files=Array.from(input.files);
+  input.value='';
+  if(files.length)importLocal(files,pack);
+ }
+ $('#import-file').addEventListener('change',e=>pickFile(e.target,false));
+ $('#pack-file').addEventListener('change',e=>pickFile(e.target,true));
+
  let searchTimer;document.addEventListener('input',e=>{if(!['review-search','kp-search'].includes(e.target.id))return;search=e.target.value;const id=e.target.id,pos=e.target.selectionStart;clearTimeout(searchTimer);searchTimer=setTimeout(()=>{render();const el=document.getElementById(id);el?.focus();try{el?.setSelectionRange(pos,pos);}catch(e){}},200);});
  document.addEventListener('input',e=>{if(e.target.matches('textarea[data-note]')&&!e.isComposing)saveNote(e.target);});
  document.addEventListener('compositionend',e=>{if(e.target.matches('textarea[data-note]'))saveNote(e.target);});

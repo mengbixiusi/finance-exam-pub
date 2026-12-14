@@ -103,3 +103,13 @@ dialog{background:var(--sheet);color:var(--ink);border:1px solid var(--line);bor
 .boost-table table{table-layout:fixed;width:100%}
 .boost-table :is(th,td){white-space:pre-wrap;vertical-align:top;overflow-wrap:anywhere;padding:9px;font-size:13px}
 .boost-table :is(th,td):first-child{width:24%;font-weight:600}
+
+.backup{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px}
+.btn.import-zone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;white-space:normal;height:auto;min-width:0;padding:14px;border:2px dashed var(--green);background:var(--sheet);color:var(--green);text-align:center}
+.backup .import-zone{grid-column:1/-1;width:100%}
+.btn.import-zone>*{pointer-events:none}
+.import-zone span{font-size:13px;font-weight:400;color:var(--muted)}
+.import-zone u{color:var(--green);font-weight:600;text-underline-offset:3px}
+.btn.import-zone:is(:hover,:focus-visible,.dragging){background:var(--green-soft)}
+.btn.import-zone.dragging{border-style:solid;outline:2px solid var(--green);outline-offset:2px}
+@media(max-width:580px){.backup{grid-template-columns:minmax(0,1fr)}.boost-tools .import-zone{width:100%}}
